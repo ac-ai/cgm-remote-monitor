@@ -1,88 +1,273 @@
-'use strict';
+"use strict";
 
-$(document).ready(function() {
-	console.log('Application got ready event');
-	window.Nightscout.profileclient();
+$(document).ready(function () {
+  console.log("Application got ready event");
+  window.Nightscout.profileclient();
 
-	// Load Loop/Device Configuration
-	loadLoopConfiguration();
+  // Load Loop/Device Configuration
+  loadLoopConfiguration();
 });
 
+// Field mapping configuration
+// This makes it easy to add support for new loop variants (Trio, Loop, etc.)
+var FIELD_MAPPINGS = {
+  // Device Info
+  pump: {
+    elementId: "loop_config_pump",
+    paths: {
+      androidaps: "configuration.pump",
+    },
+  },
+  aps: {
+    elementId: "loop_config_aps",
+    paths: {
+      androidaps: "configuration.aps",
+    },
+  },
+  version: {
+    elementId: "loop_config_version",
+    paths: {
+      androidaps: "configuration.version",
+    },
+  },
+
+  // Safety Settings
+  maxBolus: {
+    elementId: "loop_config_max_bolus",
+    paths: {
+      androidaps: "configuration.safetyConfiguration.treatmentssafety_maxbolus",
+    },
+  },
+  maxCarbs: {
+    elementId: "loop_config_max_carbs",
+    paths: {
+      androidaps: "configuration.safetyConfiguration.treatmentssafety_maxcarbs",
+    },
+  },
+  age: {
+    elementId: "loop_config_age",
+    paths: {
+      androidaps: "configuration.safetyConfiguration.age",
+    },
+  },
+
+  // Sensitivity & Carb Settings
+  autosensMin: {
+    elementId: "loop_config_autosens_min",
+    paths: {
+      androidaps: "configuration.sensitivityConfiguration.autosens_min",
+    },
+  },
+  autosensMax: {
+    elementId: "loop_config_autosens_max",
+    paths: {
+      androidaps: "configuration.sensitivityConfiguration.autosens_max",
+    },
+  },
+  carbImpact: {
+    elementId: "loop_config_carb_impact",
+    paths: {
+      androidaps:
+        "configuration.sensitivityConfiguration.openaps_smb_min_5m_carbimpact",
+    },
+  },
+  absorptionCutoff: {
+    elementId: "loop_config_absorption_cutoff",
+    paths: {
+      androidaps: "configuration.sensitivityConfiguration.absorption_cutoff",
+    },
+  },
+
+  // BG Range & Units
+  units: {
+    elementId: "loop_config_units",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.units",
+    },
+    // Also update other unit fields
+    extraElements: [
+      "loop_config_units2",
+      "loop_config_units3",
+      "loop_config_units4",
+      "loop_config_units5",
+    ],
+  },
+  lowMark: {
+    elementId: "loop_config_low_mark",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.low_mark",
+    },
+  },
+  highMark: {
+    elementId: "loop_config_high_mark",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.high_mark",
+    },
+  },
+
+  // Temporary Targets
+  eatingSoonTarget: {
+    elementId: "loop_config_eating_target",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.eatingsoon_target",
+    },
+  },
+  eatingSoonDuration: {
+    elementId: "loop_config_eating_duration",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.eatingsoon_duration",
+    },
+  },
+  activityTarget: {
+    elementId: "loop_config_activity_target",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.activity_target",
+    },
+  },
+  activityDuration: {
+    elementId: "loop_config_activity_duration",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.activity_duration",
+    },
+  },
+  hypoTarget: {
+    elementId: "loop_config_hypo_target",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.hypo_target",
+    },
+  },
+  hypoDuration: {
+    elementId: "loop_config_hypo_duration",
+    paths: {
+      androidaps: "configuration.overviewConfiguration.hypo_duration",
+    },
+  },
+
+  // APS Configuration
+  dynamicSensitivity: {
+    elementId: "loop_config_dynamic_sensitivity",
+    paths: {
+      androidaps: "configuration.apsConfiguration.use_dynamic_sensitivity",
+    },
+    transform: function (value) {
+      return value ? "Enabled" : "Disabled";
+    },
+  },
+  dynISFAdjust: {
+    elementId: "loop_config_dynisf_adjust",
+    paths: {
+      androidaps: "configuration.apsConfiguration.DynISFAdjust",
+    },
+  },
+
+  // Other Settings
+  smoothing: {
+    elementId: "loop_config_smoothing",
+    paths: {
+      androidaps: "configuration.smoothing",
+    },
+  },
+};
+
+// Helper function to get nested object value by path string
+function getNestedValue(obj, path) {
+  if (!obj || !path) return null;
+
+  var parts = path.split(".");
+  var current = obj;
+
+  for (var i = 0; i < parts.length; i++) {
+    if (current[parts[i]] === undefined || current[parts[i]] === null) {
+      return null;
+    }
+    current = current[parts[i]];
+  }
+
+  return current;
+}
+
+// Detect which app type is uploading data
+function detectAppType(devicestatus) {
+  // Check for AndroidAPS/FreeAPS X
+  if (devicestatus.configuration && devicestatus.configuration.pump) {
+    return "androidaps";
+  }
+
+  // Future: Add detection for Trio, Loop, etc.
+  // if (devicestatus.preferences && devicestatus.preferences.maxIOB) {
+  //     return 'trio';
+  // }
+
+  return null;
+}
+
+// Display configuration using the field mappings
+function displayConfig(devicestatus, appType) {
+  var notAvail = "Not available";
+
+  // Iterate through all field mappings
+  for (var fieldName in FIELD_MAPPINGS) {
+    var mapping = FIELD_MAPPINGS[fieldName];
+    var path = mapping.paths[appType];
+
+    if (!path) {
+      // This app type doesn't have this field
+      $("#" + mapping.elementId).text(notAvail);
+      continue;
+    }
+
+    // Get the value
+    var value = getNestedValue(devicestatus, path);
+
+    // Apply transform if defined
+    if (value !== null && mapping.transform) {
+      value = mapping.transform(value);
+    }
+
+    // Set the main element
+    $("#" + mapping.elementId).text(value !== null ? value : notAvail);
+
+    // Set extra elements if defined (e.g., multiple unit fields)
+    if (mapping.extraElements && value !== null) {
+      mapping.extraElements.forEach(function (elemId) {
+        $("#" + elemId).text(value);
+      });
+    }
+  }
+}
+
 function loadLoopConfiguration() {
-	// Fetch recent devicestatus records and find one with configuration
-	$.ajax({
-		url: '/api/v1/devicestatus.json?count=50',
-		type: 'GET',
-		success: function(data) {
-			if (data && data.length > 0) {
-				// Find the most recent record that has configuration.pump
-				var configRecord = null;
-				for (var i = 0; i < data.length; i++) {
-					if (data[i].configuration && data[i].configuration.pump) {
-						configRecord = data[i];
-						break;
-					}
-				}
+  // Fetch recent devicestatus records
+  $.ajax({
+    url: "/api/v1/devicestatus.json?count=50",
+    type: "GET",
+    success: function (data) {
+      if (data && data.length > 0) {
+        // Find the most recent record with configuration we can understand
+        var configRecord = null;
+        var appType = null;
 
-				if (configRecord) {
-					var config = configRecord.configuration;
-					var notAvail = 'Not available';
+        for (var i = 0; i < data.length; i++) {
+          appType = detectAppType(data[i]);
+          if (appType) {
+            configRecord = data[i];
+            break;
+          }
+        }
 
-					// Device Info
-					$('#loop_config_pump').text(config.pump || notAvail);
-					$('#loop_config_aps').text(config.aps || notAvail);
-					$('#loop_config_version').text(config.version || notAvail);
-
-					// Safety Settings
-					var safety = config.safetyConfiguration || {};
-					$('#loop_config_max_bolus').text(safety.treatmentssafety_maxbolus || notAvail);
-					$('#loop_config_max_carbs').text(safety.treatmentssafety_maxcarbs || notAvail);
-					$('#loop_config_age').text(safety.age || notAvail);
-
-					// Sensitivity & Carb Settings
-					var sensitivity = config.sensitivityConfiguration || {};
-					$('#loop_config_autosens_min').text(sensitivity.autosens_min || notAvail);
-					$('#loop_config_autosens_max').text(sensitivity.autosens_max || notAvail);
-					$('#loop_config_carb_impact').text(sensitivity.openaps_smb_min_5m_carbimpact || notAvail);
-					$('#loop_config_absorption_cutoff').text(sensitivity.absorption_cutoff || notAvail);
-
-					// BG Range & Units
-					var overview = config.overviewConfiguration || {};
-					var units = overview.units || 'mg/dl';
-					$('#loop_config_units').text(units);
-					$('#loop_config_units2').text(units);
-					$('#loop_config_units3').text(units);
-					$('#loop_config_units4').text(units);
-					$('#loop_config_units5').text(units);
-					$('#loop_config_low_mark').text(overview.low_mark || notAvail);
-					$('#loop_config_high_mark').text(overview.high_mark || notAvail);
-
-					// Temporary Targets
-					$('#loop_config_eating_target').text(overview.eatingsoon_target || notAvail);
-					$('#loop_config_eating_duration').text(overview.eatingsoon_duration || notAvail);
-					$('#loop_config_activity_target').text(overview.activity_target || notAvail);
-					$('#loop_config_activity_duration').text(overview.activity_duration || notAvail);
-					$('#loop_config_hypo_target').text(overview.hypo_target || notAvail);
-					$('#loop_config_hypo_duration').text(overview.hypo_duration || notAvail);
-
-					// APS Configuration
-					var aps = config.apsConfiguration || {};
-					$('#loop_config_dynamic_sensitivity').text(aps.use_dynamic_sensitivity ? 'Enabled' : 'Disabled');
-					$('#loop_config_dynisf_adjust').text(aps.DynISFAdjust || notAvail);
-
-					// Other Settings
-					$('#loop_config_smoothing').text(config.smoothing || notAvail);
-
-				} else {
-					// Set all to Not available if no config found
-					$('span[id^="loop_config_"]').text('Not available');
-				}
-			} else {
-				$('#loop_config_pump').text('No data found');
-			}
-		},
-		error: function() {
-			$('#loop_config_pump').text('Error loading configuration');
-		}
-	});
+        if (configRecord && appType) {
+          console.log("Found configuration from app type:", appType);
+          displayConfig(configRecord, appType);
+        } else {
+          // No compatible configuration found
+          $('span[id^="loop_config_"]').text("Not available");
+        }
+      } else {
+        $('span[id^="loop_config_"]').text("No data found");
+      }
+    },
+    error: function () {
+      $('span[id^="loop_config_"]').text("Error loading configuration");
+    },
+  });
 }
