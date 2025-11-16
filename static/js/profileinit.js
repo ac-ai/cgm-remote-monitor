@@ -291,88 +291,187 @@ function loadLoopConfiguration() {
   });
 }
 
-// Load and display configuration history
+// Extract all tracked field values from a configuration record
+function extractConfigValues(record, appType) {
+  var config = {};
+  for (var fieldName in FIELD_MAPPINGS) {
+    var mapping = FIELD_MAPPINGS[fieldName];
+    var path = mapping.paths[appType];
+    if (path) {
+      var value = getNestedValue(record, path);
+      if (value !== null && mapping.transform) {
+        value = mapping.transform(value);
+      }
+      config[fieldName] = value;
+    }
+  }
+  return config;
+}
+
+// Compare two configs and return changed fields with old/new values
+function detectChanges(oldConfig, newConfig) {
+  var changes = {};
+  var changeCount = 0;
+
+  for (var fieldName in newConfig) {
+    if (oldConfig[fieldName] !== newConfig[fieldName]) {
+      changes[fieldName] = {
+        from: oldConfig[fieldName],
+        to: newConfig[fieldName],
+      };
+      changeCount++;
+    }
+  }
+
+  return { changes: changes, count: changeCount };
+}
+
+// Convert field name to readable label
+function fieldNameToLabel(fieldName) {
+  return fieldName.replace(/([A-Z])/g, " $1").replace(/^./, function (str) {
+    return str.toUpperCase();
+  });
+}
+
+// Load and display configuration history (only change events)
 function loadLoopConfigHistory() {
   $.ajax({
-    url: "/api/v1/devicestatus.json?count=100",
+    url: "/api/v1/devicestatus.json?count=20000",
     type: "GET",
     success: function (data) {
       var historyHtml = "";
 
       if (data && data.length > 0) {
-        // Filter for records with configuration
-        var configRecords = [];
+        // Extract all configs with timestamps
+        var configs = [];
         for (var i = 0; i < data.length; i++) {
           var appType = detectAppType(data[i]);
           if (appType) {
-            configRecords.push({
-              record: data[i],
+            configs.push({
+              timestamp: new Date(data[i].created_at),
+              config: extractConfigValues(data[i], appType),
               appType: appType,
             });
           }
-          // Limit to 10 snapshots
-          if (configRecords.length >= 10) {
-            break;
-          }
         }
 
-        if (configRecords.length === 0) {
+        if (configs.length === 0) {
           historyHtml = "<p>No configuration history found.</p>";
         } else {
-          configRecords.forEach(function (item, index) {
-            var record = item.record;
-            var appType = item.appType;
-            var timestamp = new Date(record.created_at);
-            var formattedDate = timestamp.toLocaleString();
+          // Find change events
+          var changeEvents = [];
+          var currentConfig = configs[0].config;
+          var currentTimestamp = configs[0].timestamp;
 
-            historyHtml +=
-              '<div style="margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #ddd;">';
-            historyHtml += "<h4>" + formattedDate + "</h4>";
-            historyHtml += "<dl>";
-
-            // Display key fields using our mapping
-            var fieldsToShow = [
-              "pump",
-              "aps",
-              "version",
-              "maxBolus",
-              "maxCarbs",
-              "age",
-              "autosensMin",
-              "autosensMax",
-              "carbImpact",
-              "lowMark",
-              "highMark",
-            ];
-
-            fieldsToShow.forEach(function (fieldName) {
-              var mapping = FIELD_MAPPINGS[fieldName];
-              if (mapping && mapping.paths[appType]) {
-                var path = mapping.paths[appType];
-                var value = getNestedValue(record, path);
-
-                if (value !== null) {
-                  // Apply transform if defined
-                  if (mapping.transform) {
-                    value = mapping.transform(value);
-                  }
-
-                  // Create a readable label from fieldName
-                  var label = fieldName
-                    .replace(/([A-Z])/g, " $1")
-                    .replace(/^./, function (str) {
-                      return str.toUpperCase();
-                    });
-
-                  historyHtml +=
-                    "<dt><b>" + label + ":</b></dt><dd>" + value + "</dd>";
-                }
-              }
-            });
-
-            historyHtml += "</dl>";
-            historyHtml += "</div>";
+          // Add current config as first item (for "stable since" display)
+          changeEvents.push({
+            timestamp: currentTimestamp,
+            isCurrent: true,
+            changes: null,
           });
+
+          // Compare consecutive configs to find changes
+          for (var j = 1; j < configs.length; j++) {
+            var result = detectChanges(configs[j].config, currentConfig);
+
+            if (result.count > 0) {
+              // Found a change event
+              changeEvents.push({
+                timestamp: currentTimestamp,
+                changes: result.changes,
+                changeCount: result.count,
+              });
+
+              // Update current config
+              currentConfig = configs[j].config;
+              currentTimestamp = configs[j].timestamp;
+            }
+          }
+
+          // Build HTML for change events
+          if (changeEvents.length === 1) {
+            // Only current config, no changes found
+            var currentDate = changeEvents[0].timestamp.toLocaleString();
+            historyHtml += "<p><strong>Current Configuration</strong></p>";
+            historyHtml += "<p>" + currentDate + "</p>";
+            historyHtml +=
+              "<p><em>No configuration changes found in recent history (last " +
+              configs.length +
+              " records).</em></p>";
+          } else {
+            // Display current config with "stable since"
+            var current = changeEvents[0];
+            var nextChange = changeEvents[1];
+            var stableSince = nextChange.timestamp;
+            var now = current.timestamp;
+            var daysSince = Math.floor(
+              (now - stableSince) / (1000 * 60 * 60 * 24),
+            );
+
+            historyHtml += "<p><strong>Current Configuration</strong></p>";
+            historyHtml += "<p>" + current.timestamp.toLocaleString() + "</p>";
+            historyHtml +=
+              "<p><em>Stable for " + daysSince + " day(s)</em></p>";
+            historyHtml += "<hr style='margin: 20px 0;'>";
+
+            // Display change events (skip the first one which is current)
+            var maxEventsToShow = 15;
+            for (
+              var k = 1;
+              k < changeEvents.length && k <= maxEventsToShow;
+              k++
+            ) {
+              var event = changeEvents[k];
+              var eventDate = event.timestamp.toLocaleString();
+
+              historyHtml +=
+                '<div style="margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #ddd;">';
+              historyHtml +=
+                "<h4>" +
+                eventDate +
+                " (" +
+                event.changeCount +
+                " change" +
+                (event.changeCount > 1 ? "s" : "") +
+                ")</h4>";
+              historyHtml += "<ul>";
+
+              // Display each changed field
+              for (var fieldName in event.changes) {
+                var change = event.changes[fieldName];
+                var label = fieldNameToLabel(fieldName);
+                var fromVal =
+                  change.from !== null && change.from !== undefined
+                    ? change.from
+                    : "Not set";
+                var toVal =
+                  change.to !== null && change.to !== undefined
+                    ? change.to
+                    : "Not set";
+
+                historyHtml +=
+                  "<li><strong>" +
+                  label +
+                  ":</strong> " +
+                  fromVal +
+                  " → " +
+                  toVal +
+                  "</li>";
+              }
+
+              historyHtml += "</ul>";
+              historyHtml += "</div>";
+            }
+
+            if (changeEvents.length > maxEventsToShow + 1) {
+              historyHtml +=
+                "<p><em>Showing " +
+                maxEventsToShow +
+                " most recent changes. " +
+                (changeEvents.length - maxEventsToShow - 1) +
+                " older change(s) not displayed.</em></p>";
+            }
+          }
         }
       } else {
         historyHtml = "<p>No data available.</p>";
