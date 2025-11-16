@@ -524,6 +524,17 @@
                     and FreeAPS X. Support for Trio and other loop variants
                     coming soon.
                 </p>
+
+                <button type="button" id="loop_config_history_toggle" style="margin-top: 10px;">
+                    📊 Show History
+                </button>
+
+                <div id="loop_config_history" style="display: none; margin-top: 15px; padding: 10px; border: 1px solid #ccc;">
+                    <h3>Last 10 Configuration Snapshots</h3>
+                    <div id="loop_config_history_content">
+                        Loading history...
+                    </div>
+                </div>
             </fieldset>
         </form>
 

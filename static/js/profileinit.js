@@ -6,6 +6,25 @@ $(document).ready(function () {
 
   // Load Loop/Device Configuration
   loadLoopConfiguration();
+
+  // Setup history toggle
+  $("#loop_config_history_toggle").click(function () {
+    var historyDiv = $("#loop_config_history");
+    var button = $(this);
+
+    if (historyDiv.is(":visible")) {
+      historyDiv.slideUp();
+      button.text("📊 Show History");
+    } else {
+      historyDiv.slideDown();
+      button.text("📊 Hide History");
+      // Load history if not already loaded
+      if (!historyDiv.data("loaded")) {
+        loadLoopConfigHistory();
+        historyDiv.data("loaded", true);
+      }
+    }
+  });
 });
 
 // Field mapping configuration
@@ -268,6 +287,103 @@ function loadLoopConfiguration() {
     },
     error: function () {
       $('span[id^="loop_config_"]').text("Error loading configuration");
+    },
+  });
+}
+
+// Load and display configuration history
+function loadLoopConfigHistory() {
+  $.ajax({
+    url: "/api/v1/devicestatus.json?count=100",
+    type: "GET",
+    success: function (data) {
+      var historyHtml = "";
+
+      if (data && data.length > 0) {
+        // Filter for records with configuration
+        var configRecords = [];
+        for (var i = 0; i < data.length; i++) {
+          var appType = detectAppType(data[i]);
+          if (appType) {
+            configRecords.push({
+              record: data[i],
+              appType: appType,
+            });
+          }
+          // Limit to 10 snapshots
+          if (configRecords.length >= 10) {
+            break;
+          }
+        }
+
+        if (configRecords.length === 0) {
+          historyHtml = "<p>No configuration history found.</p>";
+        } else {
+          configRecords.forEach(function (item, index) {
+            var record = item.record;
+            var appType = item.appType;
+            var timestamp = new Date(record.created_at);
+            var formattedDate = timestamp.toLocaleString();
+
+            historyHtml +=
+              '<div style="margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #ddd;">';
+            historyHtml += "<h4>" + formattedDate + "</h4>";
+            historyHtml += "<dl>";
+
+            // Display key fields using our mapping
+            var fieldsToShow = [
+              "pump",
+              "aps",
+              "version",
+              "maxBolus",
+              "maxCarbs",
+              "age",
+              "autosensMin",
+              "autosensMax",
+              "carbImpact",
+              "lowMark",
+              "highMark",
+            ];
+
+            fieldsToShow.forEach(function (fieldName) {
+              var mapping = FIELD_MAPPINGS[fieldName];
+              if (mapping && mapping.paths[appType]) {
+                var path = mapping.paths[appType];
+                var value = getNestedValue(record, path);
+
+                if (value !== null) {
+                  // Apply transform if defined
+                  if (mapping.transform) {
+                    value = mapping.transform(value);
+                  }
+
+                  // Create a readable label from fieldName
+                  var label = fieldName
+                    .replace(/([A-Z])/g, " $1")
+                    .replace(/^./, function (str) {
+                      return str.toUpperCase();
+                    });
+
+                  historyHtml +=
+                    "<dt><b>" + label + ":</b></dt><dd>" + value + "</dd>";
+                }
+              }
+            });
+
+            historyHtml += "</dl>";
+            historyHtml += "</div>";
+          });
+        }
+      } else {
+        historyHtml = "<p>No data available.</p>";
+      }
+
+      $("#loop_config_history_content").html(historyHtml);
+    },
+    error: function () {
+      $("#loop_config_history_content").html(
+        "<p>Error loading configuration history.</p>",
+      );
     },
   });
 }
